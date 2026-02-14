@@ -1,0 +1,141 @@
+:root {
+  font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif;
+  line-height: 1.45;
+  color: #192338;
+  background: linear-gradient(180deg, #f3f6fc 0%, #fdfefe 42%, #f2f8ff 100%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+}
+
+.layout {
+  width: min(1100px, 100% - 2rem);
+  margin: 0 auto;
+  padding: 2rem 0 3rem;
+}
+
+.muted {
+  color: #53607a;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 1rem;
+  margin-top: 1.2rem;
+}
+
+.card,
+.panel {
+  border: 1px solid #d9e0ee;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 10px 34px rgba(20, 41, 92, 0.07);
+}
+
+.card {
+  padding: 1rem;
+}
+
+.tags {
+  font-size: 0.86rem;
+  color: #5d6e90;
+}
+
+.button,
+.link {
+  display: inline-block;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.button {
+  margin-top: 0.6rem;
+  border-radius: 8px;
+  padding: 0.55rem 0.9rem;
+  background: #184aab;
+  color: #ffffff;
+}
+
+.link {
+  margin-bottom: 0.85rem;
+  color: #1d4a9f;
+}
+
+.panel {
+  padding: 1rem;
+}
+
+.controls-grid {
+  margin-top: 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.8rem;
+}
+
+.controls-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.95rem;
+}
+
+.controls-grid .full-width {
+  grid-column: 1 / -1;
+}
+
+input,
+select {
+  border: 1px solid #c9d3e7;
+  border-radius: 8px;
+  padding: 0.45rem 0.55rem;
+  font-size: 0.95rem;
+  background: #ffffff;
+}
+
+.stats {
+  margin-top: 0.9rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.3rem 1rem;
+}
+
+.stats p {
+  margin: 0.2rem 0;
+}
+
+.graph-wrap {
+  margin-top: 1rem;
+  overflow-x: auto;
+}
+
+svg {
+  width: 100%;
+  min-width: 680px;
+  height: auto;
+}
+
+.error {
+  color: #9f1010;
+  margin: 0.7rem 0 0;
+}
+
+@media (max-width: 640px) {
+  .layout {
+    width: min(1100px, 100% - 1rem);
+  }
+
+  .panel,
+  .card {
+    border-radius: 10px;
+  }
+}
