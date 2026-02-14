@@ -13,6 +13,10 @@ export interface VisualizationModule {
 }
 
 export type IntegrationMethod = 'left' | 'midpoint' | 'right' | 'trapezoid';
+export type EstimateDirection = 'over' | 'under' | 'exact';
+export type Monotonicity = 'increasing' | 'decreasing' | 'mixed' | 'unknown';
+export type Concavity = 'concave_up' | 'concave_down' | 'mixed' | 'unknown';
+export type TheoryStatus = 'supported' | 'unsupported' | 'not_applicable';
 
 export interface IntegrationInputs {
   expr: string;
@@ -25,6 +29,15 @@ export interface IntegrationInputs {
 export interface IntegrationResult {
   estimate: number;
   reference: number;
+  signedError: number;
   absError: number;
   relError: number | null;
+  direction: EstimateDirection;
+}
+
+export interface MethodTheoryInsight {
+  expectedDirection: EstimateDirection | null;
+  theoryStatus: TheoryStatus;
+  reason: string;
+  matchesObserved: boolean | null;
 }

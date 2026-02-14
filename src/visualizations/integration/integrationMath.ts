@@ -1,8 +1,17 @@
-import type { IntegrationInputs, IntegrationMethod, IntegrationResult } from '../types';
+import type {
+  Concavity,
+  EstimateDirection,
+  IntegrationInputs,
+  IntegrationMethod,
+  IntegrationResult,
+  MethodTheoryInsight,
+  Monotonicity
+} from '../types';
 import type { EvalFunction } from './functionLibrary';
 
 const MIN_N = 1;
 const MAX_N = 500;
+const DIRECTION_EPS = 1e-9;
 
 function clampSubintervals(n: number): number {
   if (!Number.isFinite(n)) {
@@ -90,6 +99,124 @@ export function referenceIntegral(
   return prev;
 }
 
+export function classifyEstimateDirection(
+  estimate: number,
+  reference: number,
+  epsilon = DIRECTION_EPS
+): EstimateDirection {
+  const delta = estimate - reference;
+  if (Math.abs(delta) <= epsilon) {
+    return 'exact';
+  }
+  return delta > 0 ? 'over' : 'under';
+}
+
+export function expectedDirectionForMethod(
+  method: IntegrationMethod,
+  monotonicity: Monotonicity,
+  concavity: Concavity
+): EstimateDirection | null {
+  if (method === 'left') {
+    if (monotonicity === 'increasing') {
+      return 'under';
+    }
+    if (monotonicity === 'decreasing') {
+      return 'over';
+    }
+    return null;
+  }
+
+  if (method === 'right') {
+    if (monotonicity === 'increasing') {
+      return 'over';
+    }
+    if (monotonicity === 'decreasing') {
+      return 'under';
+    }
+    return null;
+  }
+
+  if (method === 'midpoint') {
+    if (concavity === 'concave_up') {
+      return 'under';
+    }
+    if (concavity === 'concave_down') {
+      return 'over';
+    }
+    return null;
+  }
+
+  if (concavity === 'concave_up') {
+    return 'over';
+  }
+  if (concavity === 'concave_down') {
+    return 'under';
+  }
+  return null;
+}
+
+interface BuildInsightInput {
+  method: IntegrationMethod;
+  monotonicity: Monotonicity;
+  concavity: Concavity;
+  observedDirection: EstimateDirection;
+  a: number;
+  b: number;
+}
+
+function behaviorDescription(method: IntegrationMethod, monotonicity: Monotonicity, concavity: Concavity): string {
+  if (method === 'left' || method === 'right') {
+    if (monotonicity === 'mixed' || monotonicity === 'unknown') {
+      return 'function monotonicity is not consistent over this interval';
+    }
+    return `function is ${monotonicity}`;
+  }
+
+  if (concavity === 'mixed' || concavity === 'unknown') {
+    return 'function concavity is not consistent over this interval';
+  }
+  return `function is ${concavity.replace('_', ' ')}`;
+}
+
+export function buildMethodTheoryInsight(input: BuildInsightInput): MethodTheoryInsight {
+  const { method, monotonicity, concavity, observedDirection, a, b } = input;
+
+  if (!(a < b)) {
+    return {
+      expectedDirection: null,
+      theoryStatus: 'not_applicable',
+      reason: 'Directional theorem messaging is shown for intervals where a < b.',
+      matchesObserved: null
+    };
+  }
+
+  const expectedDirection = expectedDirectionForMethod(method, monotonicity, concavity);
+  if (!expectedDirection) {
+    return {
+      expectedDirection: null,
+      theoryStatus: 'unsupported',
+      reason: `No directional theorem claim shown because ${behaviorDescription(method, monotonicity, concavity)}.`,
+      matchesObserved: null
+    };
+  }
+
+  if (observedDirection === 'exact') {
+    return {
+      expectedDirection,
+      theoryStatus: 'supported',
+      reason: 'Observed estimate is exact (within tolerance), so there is no over/under direction to compare.',
+      matchesObserved: null
+    };
+  }
+
+  return {
+    expectedDirection,
+    theoryStatus: 'supported',
+    reason: 'Method assumptions are satisfied on this interval.',
+    matchesObserved: observedDirection === expectedDirection
+  };
+}
+
 export function computeIntegration(
   inputs: IntegrationInputs,
   evaluator: EvalFunction
@@ -97,14 +224,17 @@ export function computeIntegration(
   const n = clampSubintervals(inputs.n);
   const estimate = integrateByMethod(evaluator, inputs.a, inputs.b, n, inputs.method);
   const reference = referenceIntegral(evaluator, inputs.a, inputs.b);
-  const absError = Math.abs(estimate - reference);
+  const signedError = estimate - reference;
+  const absError = Math.abs(signedError);
   const relError = reference === 0 ? null : absError / Math.abs(reference);
 
   return {
     estimate,
     reference,
+    signedError,
     absError,
-    relError
+    relError,
+    direction: classifyEstimateDirection(estimate, reference)
   };
 }
 

@@ -1,8 +1,16 @@
 import { useMemo, useState } from 'react';
-import type { IntegrationInputs, IntegrationMethod } from '../types';
+import type {
+  Concavity,
+  EstimateDirection,
+  IntegrationInputs,
+  IntegrationMethod,
+  MethodTheoryInsight,
+  Monotonicity
+} from '../types';
 import { buildEvaluator, functionPresets } from './functionLibrary';
 import {
   buildApproximationShapes,
+  buildMethodTheoryInsight,
   computeIntegration,
   sanitizeSubintervals
 } from './integrationMath';
@@ -15,6 +23,35 @@ const METHODS: Array<{ label: string; value: IntegrationMethod }> = [
   { label: 'Right', value: 'right' },
   { label: 'Trapezoid', value: 'trapezoid' }
 ];
+
+const DIRECTION_COLORS: Record<EstimateDirection, { fill: string; stroke: string }> = {
+  over: { fill: 'rgba(230, 117, 23, 0.2)', stroke: 'rgba(194, 85, 0, 0.78)' },
+  under: { fill: 'rgba(19, 128, 63, 0.19)', stroke: 'rgba(11, 98, 47, 0.78)' },
+  exact: { fill: 'rgba(45, 108, 227, 0.16)', stroke: 'rgba(34, 84, 176, 0.72)' }
+};
+
+const MIDPOINT_SLICE_COUNT = 18;
+const MIDPOINT_GAP_EPS = 1e-7;
+const MIDPOINT_GAP_COLORS = {
+  missing: 'rgba(24, 160, 87, 0.28)',
+  excess: 'rgba(230, 122, 35, 0.26)'
+};
+
+interface Classification {
+  monotonicity: Monotonicity;
+  concavity: Concavity;
+  source: 'preset' | 'custom';
+}
+
+interface MidpointGapSlice {
+  x0: number;
+  x1: number;
+  curveY0: number;
+  curveY1: number;
+  approxY0: number;
+  approxY1: number;
+  relation: 'missing' | 'excess' | 'exact';
+}
 
 function formatNumber(value: number): string {
   return value.toLocaleString(undefined, {
@@ -38,6 +75,55 @@ function getNiceRange(values: number[]): { min: number; max: number } {
   return { min: min - pad, max: max + pad };
 }
 
+function formatDirection(direction: EstimateDirection): string {
+  if (direction === 'over') {
+    return 'Overestimate';
+  }
+  if (direction === 'under') {
+    return 'Underestimate';
+  }
+  return 'Exact (within tolerance)';
+}
+
+function formatMonotonicity(monotonicity: Monotonicity): string {
+  if (monotonicity === 'increasing') {
+    return 'Increasing';
+  }
+  if (monotonicity === 'decreasing') {
+    return 'Decreasing';
+  }
+  if (monotonicity === 'mixed') {
+    return 'Mixed';
+  }
+  return 'Unknown';
+}
+
+function formatConcavity(concavity: Concavity): string {
+  if (concavity === 'concave_up') {
+    return 'Concave up';
+  }
+  if (concavity === 'concave_down') {
+    return 'Concave down';
+  }
+  if (concavity === 'mixed') {
+    return 'Mixed';
+  }
+  return 'Unknown';
+}
+
+function theoryStatusLabel(insight: MethodTheoryInsight | null): string {
+  if (!insight) {
+    return 'None';
+  }
+  if (insight.theoryStatus === 'supported') {
+    return 'Supported';
+  }
+  if (insight.theoryStatus === 'not_applicable') {
+    return 'Not applicable';
+  }
+  return 'Unavailable';
+}
+
 export function IntegrationVisualization() {
   const defaultPreset = functionPresets[0];
   if (!defaultPreset) {
@@ -52,13 +138,14 @@ export function IntegrationVisualization() {
   const [n, setN] = useState(6);
   const [method, setMethod] = useState<IntegrationMethod>('left');
 
-  const activeExpr = useMemo(() => {
-    if (mode === 'custom') {
-      return customExpr;
+  const selectedPreset = useMemo(() => {
+    if (mode !== 'preset') {
+      return null;
     }
-    return functionPresets.find((preset) => preset.id === presetId)?.expr ?? defaultPreset.expr;
-  }, [customExpr, mode, presetId]);
+    return functionPresets.find((preset) => preset.id === presetId) ?? defaultPreset;
+  }, [mode, presetId, defaultPreset]);
 
+  const activeExpr = selectedPreset?.expr ?? customExpr;
   const parsed = useMemo(() => buildEvaluator(activeExpr), [activeExpr]);
 
   const integrationInputs: IntegrationInputs = {
@@ -83,7 +170,58 @@ export function IntegrationVisualization() {
     }
   }, [integrationInputs, parsed.evaluator]);
 
+  const integrationResult = output && !('error' in output) ? output : null;
   const outputError = output && 'error' in output ? output.error : null;
+
+  const classification = useMemo<Classification>(() => {
+    if (mode !== 'preset' || !selectedPreset?.analyze) {
+      return {
+        monotonicity: 'unknown',
+        concavity: 'unknown',
+        source: 'custom'
+      };
+    }
+
+    try {
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      const result = selectedPreset.analyze(start, end);
+      return {
+        ...result,
+        source: 'preset'
+      };
+    } catch {
+      return {
+        monotonicity: 'unknown',
+        concavity: 'unknown',
+        source: 'preset'
+      };
+    }
+  }, [a, b, mode, selectedPreset]);
+
+  const theoryInsight = useMemo<MethodTheoryInsight | null>(() => {
+    if (!integrationResult) {
+      return null;
+    }
+
+    if (classification.source !== 'preset') {
+      return {
+        expectedDirection: null,
+        theoryStatus: 'unsupported',
+        reason: 'Directional theorem guidance is shown for preset functions only.',
+        matchesObserved: null
+      };
+    }
+
+    return buildMethodTheoryInsight({
+      method,
+      monotonicity: classification.monotonicity,
+      concavity: classification.concavity,
+      observedDirection: integrationResult.direction,
+      a,
+      b
+    });
+  }, [a, b, classification.concavity, classification.monotonicity, classification.source, integrationResult, method]);
 
   const graphData = useMemo(() => {
     if (!parsed.evaluator) {
@@ -106,11 +244,60 @@ export function IntegrationVisualization() {
         allY.push(shape.y0, shape.y1, shape.sampleY, 0);
       }
 
-      return { curves, shapes, yRange: getNiceRange(allY) };
+      const midpointGapSlices: MidpointGapSlice[] = [];
+      if (method === 'midpoint') {
+        for (const shape of shapes) {
+          const width = shape.x1 - shape.x0;
+          for (let i = 0; i < MIDPOINT_SLICE_COUNT; i += 1) {
+            const x0 = shape.x0 + (width * i) / MIDPOINT_SLICE_COUNT;
+            const x1 = shape.x0 + (width * (i + 1)) / MIDPOINT_SLICE_COUNT;
+            const curveY0 = parsed.evaluator(x0);
+            const curveY1 = parsed.evaluator(x1);
+            const approxY0 = shape.sampleY;
+            const approxY1 = shape.sampleY;
+            const avgGap = ((approxY0 - curveY0) + (approxY1 - curveY1)) / 2;
+
+            let relation: MidpointGapSlice['relation'] = 'exact';
+            if (avgGap > MIDPOINT_GAP_EPS) {
+              relation = 'excess';
+            } else if (avgGap < -MIDPOINT_GAP_EPS) {
+              relation = 'missing';
+            }
+
+            midpointGapSlices.push({
+              x0,
+              x1,
+              curveY0,
+              curveY1,
+              approxY0,
+              approxY1,
+              relation
+            });
+          }
+        }
+      }
+
+      return { curves, shapes, midpointGapSlices, yRange: getNiceRange(allY) };
     } catch {
       return null;
     }
   }, [a, b, method, n, parsed.evaluator]);
+
+  const shapeStyle = useMemo(() => {
+    if (!integrationResult) {
+      return DIRECTION_COLORS.exact;
+    }
+
+    const base = DIRECTION_COLORS[integrationResult.direction];
+    if (theoryInsight?.theoryStatus === 'supported' && theoryInsight.matchesObserved === false) {
+      return {
+        fill: base.fill,
+        stroke: 'rgba(166, 41, 41, 0.95)'
+      };
+    }
+
+    return base;
+  }, [integrationResult, theoryInsight]);
 
   const width = 780;
   const height = 380;
@@ -229,25 +416,90 @@ export function IntegrationVisualization() {
 
       {outputError ? <p className="error">{outputError}</p> : null}
 
-      {output && !('error' in output) ? (
-        <div className="stats">
-          <p>
-            <strong>Estimated area:</strong> {formatNumber(output.estimate)}
-          </p>
-          <p>
-            <strong>Reference area:</strong> {formatNumber(output.reference)}
-          </p>
-          <p>
-            <strong>Absolute error:</strong> {formatNumber(output.absError)}
-          </p>
-          <p>
-            <strong>Relative error:</strong>{' '}
-            {output.relError === null ? 'undefined (reference is 0)' : formatNumber(output.relError)}
-          </p>
-        </div>
+      {integrationResult ? (
+        <>
+          <div className="stats">
+            <p>
+              <strong>Estimated area:</strong> {formatNumber(integrationResult.estimate)}
+            </p>
+            <p>
+              <strong>Reference area:</strong> {formatNumber(integrationResult.reference)}
+            </p>
+            <p>
+              <strong>Signed error:</strong> {formatNumber(integrationResult.signedError)}
+            </p>
+            <p>
+              <strong>Absolute error:</strong> {formatNumber(integrationResult.absError)}
+            </p>
+            <p>
+              <strong>Relative error:</strong>{' '}
+              {integrationResult.relError === null
+                ? 'undefined (reference is 0)'
+                : formatNumber(integrationResult.relError)}
+            </p>
+          </div>
+
+          <section className="insight-panel" aria-label="method-insight-panel">
+            <h3>Method Insight</h3>
+            <p>
+              <strong>Observed result:</strong> {formatDirection(integrationResult.direction)}
+            </p>
+            <p>
+              <strong>Monotonicity:</strong> {formatMonotonicity(classification.monotonicity)}
+            </p>
+            <p>
+              <strong>Concavity:</strong> {formatConcavity(classification.concavity)}
+            </p>
+
+            {theoryInsight?.theoryStatus === 'supported' && theoryInsight.expectedDirection ? (
+              <>
+                <p>
+                  <strong>Expected by theorem:</strong> {formatDirection(theoryInsight.expectedDirection)}
+                </p>
+                {theoryInsight.matchesObserved === null ? (
+                  <p className="muted">{theoryInsight.reason}</p>
+                ) : (
+                  <p>
+                    <strong>Matches theorem:</strong> {theoryInsight.matchesObserved ? 'Yes' : 'No'}
+                  </p>
+                )}
+              </>
+            ) : null}
+
+            {theoryInsight && theoryInsight.theoryStatus !== 'supported' ? (
+              <p className="muted">{theoryInsight.reason}</p>
+            ) : null}
+
+            {method === 'midpoint' ? (
+              <p className="proof-note">
+                <strong>Visual proof (midpoint):</strong> Green gap slices are missing area where the
+                curve is above the rectangle. Orange slices are excess area where the rectangle sits
+                above the curve.
+              </p>
+            ) : null}
+          </section>
+        </>
       ) : null}
 
       <div className="graph-wrap">
+        {integrationResult ? (
+          <div className="graph-legend" aria-label="graph-legend">
+            <span className={`legend-pill legend-${integrationResult.direction}`}>
+              Observed: {formatDirection(integrationResult.direction)}
+            </span>
+            <span className="legend-pill legend-neutral">Theory: {theoryStatusLabel(theoryInsight)}</span>
+            {method === 'midpoint' ? (
+              <>
+                <span className="legend-pill legend-mid-missing">Midpoint gap: missing area</span>
+                <span className="legend-pill legend-mid-excess">Midpoint gap: excess area</span>
+              </>
+            ) : null}
+            {theoryInsight?.theoryStatus === 'supported' && theoryInsight.matchesObserved === false ? (
+              <span className="legend-pill legend-warning">Observed mismatch with theorem</span>
+            ) : null}
+          </div>
+        ) : null}
+
         {graphData ? (
           <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="integration-graph">
             <rect x={0} y={0} width={width} height={height} fill="#fbfcff" stroke="#d9dbe1" />
@@ -273,6 +525,53 @@ export function IntegrationVisualization() {
               );
             })()}
 
+            {method === 'midpoint'
+              ? graphData.midpointGapSlices.map((slice, index) => {
+                  if (slice.relation === 'exact') {
+                    return null;
+                  }
+
+                  const [sx0, sCurveY0] = toScreen(
+                    slice.x0,
+                    slice.curveY0,
+                    graphData.yRange.min,
+                    graphData.yRange.max
+                  );
+                  const [sx1, sCurveY1] = toScreen(
+                    slice.x1,
+                    slice.curveY1,
+                    graphData.yRange.min,
+                    graphData.yRange.max
+                  );
+                  const [, sApproxY0] = toScreen(
+                    slice.x0,
+                    slice.approxY0,
+                    graphData.yRange.min,
+                    graphData.yRange.max
+                  );
+                  const [, sApproxY1] = toScreen(
+                    slice.x1,
+                    slice.approxY1,
+                    graphData.yRange.min,
+                    graphData.yRange.max
+                  );
+
+                  const points = `${sx0},${sCurveY0} ${sx1},${sCurveY1} ${sx1},${sApproxY1} ${sx0},${sApproxY0}`;
+                  return (
+                    <polygon
+                      key={`gap-${index}`}
+                      points={points}
+                      fill={
+                        slice.relation === 'missing'
+                          ? MIDPOINT_GAP_COLORS.missing
+                          : MIDPOINT_GAP_COLORS.excess
+                      }
+                      stroke="none"
+                    />
+                  );
+                })
+              : null}
+
             {graphData.shapes.map((shape, index) => {
               const [sx0, baseY0] = toScreen(shape.x0, 0, graphData.yRange.min, graphData.yRange.max);
               const [sx1, baseY1] = toScreen(shape.x1, 0, graphData.yRange.min, graphData.yRange.max);
@@ -285,8 +584,8 @@ export function IntegrationVisualization() {
                   <polygon
                     key={index}
                     points={polygon}
-                    fill="rgba(48, 112, 232, 0.16)"
-                    stroke="rgba(48, 112, 232, 0.5)"
+                    fill={shapeStyle.fill}
+                    stroke={shapeStyle.stroke}
                   />
                 );
               }
@@ -304,8 +603,8 @@ export function IntegrationVisualization() {
                   y={rectY}
                   width={rectW}
                   height={rectH}
-                  fill="rgba(48, 112, 232, 0.16)"
-                  stroke="rgba(48, 112, 232, 0.5)"
+                  fill={shapeStyle.fill}
+                  stroke={shapeStyle.stroke}
                 />
               );
             })}
